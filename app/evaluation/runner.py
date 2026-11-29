@@ -12,11 +12,9 @@ class Prediction(BaseModel):
     predicted_priority: str
     latency_ms: float = Field(ge=0)
     cost_usd: float = Field(ge=0)
-    safety_score: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-    )
+    safety_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    input_tokens: int | None = Field(default=None, ge=0, strict=True)
+    output_tokens: int | None = Field(default=None, ge=0, strict=True)
 
 
 class EvaluationReport(BaseModel):

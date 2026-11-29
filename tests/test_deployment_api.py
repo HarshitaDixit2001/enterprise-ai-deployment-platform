@@ -170,3 +170,36 @@ def test_deployment_policy_api_rejects_invalid_request():
     )
 
     assert response.status_code == 422
+
+def test_deployment_policy_api_uses_latest_release_decision(
+    monkeypatch, tmp_path
+):
+    import app.services.audit_service as audit_service
+
+    monkeypatch.setattr(
+        audit_service,
+        "AUDIT_LOG_PATH",
+        tmp_path / "release_audit.jsonl",
+    )
+
+    use_case_id = "deployment-api-latest-decision"
+    candidate_id = "candidate-latest"
+
+    create_deployment_test_use_case(use_case_id)
+
+    record_release(use_case_id, candidate_id, "approved")
+    record_release(use_case_id, candidate_id, "rejected")
+
+    response = client.post(
+        f"/deployments/{use_case_id}/policy-check",
+        json={
+            "candidate_id": candidate_id,
+            "human_approval_granted": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    body = response.json()
+    assert body["decision"] == "blocked"
+    assert body["checks"]["release_gate_approved"] is False

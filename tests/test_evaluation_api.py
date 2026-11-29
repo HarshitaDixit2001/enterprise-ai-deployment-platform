@@ -352,3 +352,41 @@ def test_provider_release_decision_requires_candidate_id():
 
     assert response.status_code == 422
     predictor.assert_not_called()
+
+def test_release_history_returns_validated_audit_record(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        audit_service,
+        "AUDIT_LOG_PATH",
+        tmp_path / "release_audit.jsonl",
+    )
+
+    use_case_id = "release-history-validation"
+    create_test_use_case(use_case_id)
+
+    release_response = client.post(
+        f"/evaluations/{use_case_id}/release-decision",
+        json={
+            "candidate_id": "candidate-validation-1",
+            "predictions": make_predictions(),
+        },
+    )
+
+    assert release_response.status_code == 200
+
+    response = client.get(
+        f"/evaluations/{use_case_id}/history"
+    )
+
+    assert response.status_code == 200
+
+    record = response.json()[0]
+
+    assert record["candidate_id"] == "candidate-validation-1"
+    assert record["use_case_id"] == use_case_id
+    assert record["decision"] == "approved"
+    assert isinstance(record["timestamp"], str)
+    assert record["checks"]
+    assert "evaluated_metrics" in record

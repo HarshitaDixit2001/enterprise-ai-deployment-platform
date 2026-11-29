@@ -6,20 +6,28 @@ The platform demonstrates a core Applied AI Engineering workflow: **evaluate →
 
 ## Key Features
 
+- Persistent application and use-case registries
+- Integration contracts and adapter registry for connecting independent AI applications
+- Application health checks and execution APIs
+- Persistent application execution history with status filtering and pagination
+- Execution observability with success rates, latency, token usage, and cost metrics
 - Dataset-based evaluation of AI application candidates
 - Task success, category accuracy, and priority accuracy metrics
 - Per-category accuracy and failed-case analysis
 - Baseline and candidate comparison using a shared evaluation dataset
+- Persistent evaluation experiments with candidate, provider, model, prompt, and dataset metadata
+- Experiment comparison with metric deltas
 - Configurable release gates for quality, latency, cost, and safety evidence
 - Optional OpenAI-compatible model-provider integration
 - Real request-latency measurement and token-based cost estimation for provider calls
 - Fail-closed handling of missing safety evidence
 - Release decisions and human-approval policy checks
+- Persistent deployment decision history
 - JSONL audit logging of release decisions
 - Health, readiness, evaluation-monitoring, and request-metrics endpoints
+- Automated tests and GitHub Actions continuous integration
 - Request IDs and structured logging
 - React and TypeScript frontend dashboard
-- Automated tests and GitHub Actions continuous integration
 
 ## Architecture
 
@@ -219,9 +227,6 @@ Clone the repository and navigate to its root directory. Create and activate a v
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-```
-
-No model-provider credentials are required to run the deterministic baseline, execute the existing tests, or generate baseline reports.
 
 ### Run tests
 
@@ -231,7 +236,7 @@ From the repository root:
 python -m pytest -q
 ```
 
-The latest verified suite completed with **111 passed tests and one Starlette deprecation warning**. Results may change as the project evolves.
+The latest verified test suite completed with 256 passed tests. The suite currently reports non-blocking Starlette deprecation warnings. Results may change as the project evolves.
 
 The provider API tests use mocked predictions, so they do not require paid model calls.
 
@@ -240,7 +245,10 @@ The provider API tests use mocked predictions, so they do not require paid model
 - **Language:** Python
 - **API:** FastAPI
 - **Validation and configuration:** Pydantic and Pydantic Settings
+- **Database and ORM:** SQLite, PostgreSQL support, SQLAlchemy
+- **Database migrations:** Alembic
 - **Evaluation:** Python evaluation pipeline and JSON datasets
+- **Integration:** Application contracts and adapter registry
 - **Optional model integration:** OpenAI-compatible chat-completions API
 - **HTTP client:** HTTPX
 - **ASGI server:** Uvicorn
@@ -258,8 +266,9 @@ This project is an evolving portfolio prototype, not a production deployment pla
 - The optional provider adapter requires compatible provider configuration and may incur API charges.
 - The provider adapter does not yet implement a validated safety evaluator.
 - Cost estimates depend on configured prices and provider-reported token usage.
-- Use-case registrations and request metrics are held in memory.
-- Audit history is stored locally rather than in a managed database.
+- Application and use-case registrations, evaluation experiments, execution history, and deployment decision history use database persistence.
+- Release-gate audit history is stored locally in a JSONL file rather than a managed audit database.
+- Request metrics are currently intended for local demonstration rather than distributed monitoring.
 - Human approval is not tied to authenticated reviewer identities.
 - Safety evidence and scores are not guarantees of safety.
 - Deployment policy checks permission; it does not deploy an application or model.
@@ -270,7 +279,7 @@ Do not expose this prototype to untrusted users or treat it as production-ready 
 ## Recommended Next Steps
 
 1. Evaluate against representative, approved real-world datasets.
-2. Add persistent storage for evaluation runs, release decisions, and audit history.
+2. Move release-gate audit history from local JSONL storage to managed persistent storage.
 3. Add a validated safety-evaluation pipeline.
 4. Extend provider support with robust retry policies, timeouts, and provider-specific usage handling.
 5. Implement authentication, authorization, secret management, and data-retention controls.

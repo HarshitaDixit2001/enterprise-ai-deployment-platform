@@ -1,15 +1,20 @@
+
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.use_cases import find_use_case
+from app.db.database import get_db
 from app.evaluation.dataset import load_named_dataset
 from app.evaluation.health_check import check_evaluation_health
 from app.evaluation.provider_predictor import predict_with_provider
 from app.evaluation.runner import evaluate_predictions
-from app.evaluation.summary import generate_evaluation_summary
+from app.evaluation.summary import (
+    REPORT_FILES,
+    generate_evaluation_summary,
+)
 from app.models.evaluation_request import ReleaseEvaluationRequest
 from app.models.release import ReleaseDecision
 from app.services.audit_service import (
@@ -17,7 +22,19 @@ from app.services.audit_service import (
     record_release_decision,
 )
 from app.services.release_gate import evaluate_release
-from app.evaluation.summary import REPORT_FILES, generate_evaluation_summary
+from app.services.use_case_registry import (
+    UseCaseNotFoundError,
+    get_use_case as get_registered_use_case,
+)
+from pydantic import ValidationError
+
+from app.services.experiment_service import (
+    ExperimentNotFoundError,
+    get_experiment,
+)
+from pydantic import ValidationError
+from app.models.audit import AuditRecord
+
 router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
 
 
@@ -44,14 +61,15 @@ async def get_evaluation_health() -> JSONResponse:
 async def create_release_decision(
     use_case_id: str,
     request: ReleaseEvaluationRequest,
+    session: AsyncSession = Depends(get_db),
 ) -> ReleaseDecision:
-    config = find_use_case(use_case_id)
-
-    if config is None:
+    try:
+        config = await get_registered_use_case(session, use_case_id)
+    except UseCaseNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Use case not found.",
-        )
+        ) from exc
 
     try:
         cases = load_named_dataset(config.evaluation_dataset)
@@ -84,20 +102,91 @@ async def create_release_decision(
 
 
 @router.post(
-    "/{use_case_id}/provider-release-decision",
+    "/{use_case_id}/experiments/{experiment_id}/release-decision",
     response_model=ReleaseDecision,
 )
-def create_provider_release_decision(
+async def create_experiment_release_decision(
     use_case_id: str,
-    candidate_id: str = Query(min_length=1, max_length=100),
+    experiment_id: str,
+    session: AsyncSession = Depends(get_db),
 ) -> ReleaseDecision:
-    config = find_use_case(use_case_id)
-
-    if config is None:
+    try:
+        config = await get_registered_use_case(session, use_case_id)
+    except UseCaseNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Use case not found.",
+        ) from exc
+
+    try:
+        experiment = await get_experiment(
+            session=session,
+            experiment_id=experiment_id,
         )
+    except ExperimentNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Experiment not found.",
+        ) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Experiment metrics are invalid.",
+        ) from exc
+
+    if experiment.use_case_id != use_case_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Experiment does not belong to this use case.",
+        )
+
+    if experiment.status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only completed experiments can be evaluated for release.",
+        )
+
+    if experiment.dataset_name != config.evaluation_dataset:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Experiment dataset does not match the registered use case.",
+        )
+
+    if experiment.metrics is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Completed experiment has no evaluation metrics.",
+        )
+
+    decision = evaluate_release(
+        candidate_id=experiment.candidate_id,
+        report=experiment.metrics,
+        config=config,
+    )
+
+    record_release_decision(
+        decision=decision.model_dump(),
+        use_case_id=use_case_id,
+    )
+
+    return decision
+
+@router.post(
+    "/{use_case_id}/provider-release-decision",
+    response_model=ReleaseDecision,
+)
+async def create_provider_release_decision(
+    use_case_id: str,
+    candidate_id: str = Query(min_length=1, max_length=100),
+    session: AsyncSession = Depends(get_db),
+) -> ReleaseDecision:
+    try:
+        config = await get_registered_use_case(session, use_case_id)
+    except UseCaseNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Use case not found.",
+        ) from exc
 
     try:
         cases = load_named_dataset(config.evaluation_dataset)
@@ -143,19 +232,28 @@ def create_provider_release_decision(
     return decision
 
 
-@router.get("/{use_case_id}/history")
+@router.get(
+    "/{use_case_id}/history",
+    response_model=list[AuditRecord],
+)
 async def get_release_history(
     use_case_id: str,
-) -> list[dict[str, Any]]:
-    config = find_use_case(use_case_id)
-
-    if config is None:
+    session: AsyncSession = Depends(get_db),
+) -> list[AuditRecord]:
+    try:
+        await get_registered_use_case(session, use_case_id)
+    except UseCaseNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Use case not found.",
-        )
+        ) from exc
 
-    return list_release_decisions(use_case_id)
+    records = list_release_decisions(use_case_id)
+
+    return [
+        AuditRecord.model_validate(record)
+        for record in records
+    ]
 
 
 @router.get("/reports/{report_name}")

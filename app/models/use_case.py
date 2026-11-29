@@ -1,11 +1,15 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SuccessCriteria(BaseModel):
+    model_config = ConfigDict(
+        allow_inf_nan=False,
+        extra="forbid",
+    )
+
     min_task_success_rate: float = Field(
         default=0.90,
         ge=0.0,
@@ -31,7 +35,18 @@ class SuccessCriteria(BaseModel):
 
 
 class UseCaseConfig(BaseModel):
+    model_config = ConfigDict(
+        allow_inf_nan=False,
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
     use_case_id: str = Field(
+        min_length=3,
+        max_length=100,
+    )
+    application_id: str | None = Field(
+        default=None,
         min_length=3,
         max_length=100,
     )
@@ -73,6 +88,6 @@ class ReleaseCriteria(BaseModel):
     )
 
     min_task_success_rate: float = Field(ge=0.0, le=1.0)
-    max_latency_ms: float = Field(gt=0.0)
+    max_latency_ms: int = Field(gt=0)
     max_cost_per_task: float = Field(ge=0.0)
     min_safety_score: float = Field(ge=0.0, le=1.0)

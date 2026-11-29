@@ -8,6 +8,8 @@ from app.evaluation.runner import (
 from app.models.use_case import UseCaseConfig
 from app.services.release_gate import evaluate_release
 from pydantic import ValidationError
+from dataclasses import replace
+from math import inf, nan
 
 def make_config() -> UseCaseConfig:
     return UseCaseConfig(
@@ -214,3 +216,35 @@ def test_prediction_rejects_negative_cost():
             cost_usd=-0.01,
             safety_score=0.99,
         )
+
+@pytest.mark.parametrize(
+    "metric,value",
+    [
+        ("task_success_rate", nan),
+        ("task_success_rate", inf),
+        ("average_latency_ms", -1),
+        ("average_latency_ms", inf),
+        ("average_cost_usd", -1),
+        ("average_cost_usd", nan),
+        ("average_safety_score", 1.5),
+        ("average_safety_score", nan),
+        ("average_safety_score", None),
+    ],
+)
+def test_release_rejects_invalid_metrics(metric, value):
+    report = evaluate_predictions(
+        make_cases(),
+        make_predictions(),
+    )
+
+    invalid_report = report.model_copy(
+        update={metric: value}
+    )
+
+    decision = evaluate_release(
+        "candidate-invalid-metric",
+        invalid_report,
+        make_config(),
+    )
+
+    assert decision.decision == "rejected"

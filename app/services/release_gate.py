@@ -107,9 +107,25 @@ def evaluate_release(
         reasons=reasons,
         checks=checks,
         evaluated_metrics={
-            "task_success_rate": task_success_rate,
-            "average_latency_ms": average_latency_ms,
-            "average_cost_usd": average_cost_usd,
-            "average_safety_score": average_safety_score,
-        },
+    "task_success_rate": (
+        task_success_rate
+        if is_finite_number(task_success_rate)
+        else None
+    ),
+    "average_latency_ms": (
+        average_latency_ms
+        if is_finite_number(average_latency_ms)
+        else None
+    ),
+    "average_cost_usd": (
+        average_cost_usd
+        if is_finite_number(average_cost_usd)
+        else None
+    ),
+    "average_safety_score": (
+        average_safety_score
+        if is_finite_number(average_safety_score)
+        else None
+    ),
+},
     )
