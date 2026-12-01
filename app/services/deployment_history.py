@@ -14,6 +14,7 @@ async def record_deployment_decision(
     decision: str,
     reasons: list[str],
     checks: dict[str, bool],
+    experiment_id: str | None = None,
 ) -> DeploymentRecord:
     record = DeploymentRecord(
         use_case_id=use_case_id,
@@ -23,6 +24,7 @@ async def record_deployment_decision(
         decision=decision,
         reasons=reasons,
         checks=checks,
+        experiment_id=experiment_id,
     )
 
     session.add(record)

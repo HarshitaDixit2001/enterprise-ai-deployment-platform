@@ -1,4 +1,3 @@
-
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,3 +14,8 @@ class AuditRecord(ReleaseDecision):
 
     timestamp: datetime
     use_case_id: str = Field(min_length=1, max_length=100)
+    experiment_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=36,
+    )

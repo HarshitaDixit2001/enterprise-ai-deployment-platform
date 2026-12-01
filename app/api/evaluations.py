@@ -167,6 +167,7 @@ async def create_experiment_release_decision(
     record_release_decision(
         decision=decision.model_dump(),
         use_case_id=use_case_id,
+        experiment_id=experiment_id,
     )
 
     return decision

@@ -1,9 +1,10 @@
 
+from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from datetime import datetime
-from uuid import UUID
+
 
 class DeploymentRequest(BaseModel):
     model_config = ConfigDict(
@@ -12,6 +13,7 @@ class DeploymentRequest(BaseModel):
     )
 
     candidate_id: str = Field(min_length=1, max_length=100)
+    experiment_id: str = Field(min_length=1, max_length=36)
     human_approval_granted: bool = False
 
 
@@ -23,6 +25,7 @@ class DeploymentDecision(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     checks: dict[str, bool]
 
+
 class DeploymentHistoryItem(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -32,6 +35,7 @@ class DeploymentHistoryItem(BaseModel):
     deployment_id: UUID
     use_case_id: str
     candidate_id: str
+    experiment_id: str | None = None
     release_approved: bool
     human_approval_granted: bool
     decision: Literal["permitted", "blocked"]

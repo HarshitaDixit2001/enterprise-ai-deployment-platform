@@ -1,4 +1,3 @@
-
 from urllib import response
 
 import pytest
@@ -7,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.evaluation.runner import Prediction
 from app.main import app
 from app.services import experiment_service
+from app.services.audit_service import list_release_decisions
 
 
 @pytest.fixture
@@ -320,6 +320,16 @@ def test_experiment_release_decision_approves_completed_experiment(
     assert history.status_code == 200
     assert len(history.json()) == 1
     assert history.json()[0]["candidate_id"] == "release-candidate-v1"
+
+    audit_records = list_release_decisions(
+        "experiment-api-test"
+    )
+
+    assert any(
+        record.get("experiment_id") == experiment_id
+        and record.get("candidate_id") == "release-candidate-v1"
+        for record in audit_records
+    )
 
 
 def test_experiment_release_decision_returns_404_for_missing_experiment(

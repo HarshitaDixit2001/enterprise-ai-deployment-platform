@@ -315,7 +315,15 @@ class DeploymentRecord(Base):
         nullable=False,
         index=True,
     )
-
+    experiment_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey(
+            "evaluation_experiments.experiment_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+        index=True,
+    )
     release_approved: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
