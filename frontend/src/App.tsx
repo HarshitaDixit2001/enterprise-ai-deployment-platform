@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   Activity,
@@ -32,11 +31,24 @@ import './App.css'
 async function fetchApi<T>(url: string): Promise<T> {
   const response = await fetch(`/api${url}`)
 
+  const body: unknown = await response.json().catch(() => null)
+
   if (!response.ok) {
-    throw new Error(`API request failed (${response.status}): ${url}`)
+    const detail =
+      typeof body === 'object' && body !== null && 'detail' in body
+        ? body.detail
+        : null
+
+    throw new Error(
+      typeof detail === 'string'
+        ? detail
+        : detail
+          ? JSON.stringify(detail)
+          : `API request failed (${response.status}): ${url}`,
+    )
   }
 
-  return (await response.json()) as T
+  return body as T
 }
 
 type Page =
@@ -84,19 +96,65 @@ type UseCase = {
 
 type EvaluationSummary = {
   ready?: boolean
-  reports?: Record<string, {
-    status?: string
-    dataset?: string
-    dataset_size?: number
-    metrics?: Record<string, unknown>
-    error_rate?: number
-    incorrect_case_count?: number
-    comparisons?: unknown
-  }>
+  reports?: Record<
+    string,
+    {
+      status?: string
+      dataset?: string
+      dataset_size?: number
+      metrics?: Record<string, unknown>
+      error_rate?: number
+      incorrect_case_count?: number
+      comparisons?: unknown
+    }
+  >
   missing_reports?: string[]
   limitations?: string[]
 }
 
+type Experiment = {
+  experiment_id: string
+  use_case_id: string
+  candidate_id: string
+  provider_name: string
+  model_name: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  created_at: string
+  completed_at: string | null
+}
+
+type ExperimentListResponse = {
+  items: Experiment[]
+  total: number
+  limit: number
+  offset: number
+}
+
+type ReleaseResult = {
+  candidate_id: string
+  decision: 'approved' | 'rejected'
+  reasons: string[]
+  checks: Record<string, boolean>
+  evaluated_metrics: Record<string, number | null>
+}
+
+type PolicyResult = {
+  candidate_id: string
+  decision: 'permitted' | 'blocked'
+  reasons: string[]
+  checks: Record<string, boolean>
+}
+
+type AuditRecord = {
+  timestamp: string
+  use_case_id: string
+  experiment_id: string | null
+  candidate_id: string
+  decision: 'approved' | 'rejected'
+  reasons: string[]
+  checks: Record<string, boolean>
+  evaluated_metrics: Record<string, number | null>
+}
 
 type ApiState<T> = {
   data: T | null
@@ -157,22 +215,38 @@ const useApi = <T,>(url: string) => {
   return { data, loading, error, refresh }
 }
 
-
 function formatPercent(value: unknown): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'â€”'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   return `${(value * 100).toFixed(1)}%`
 }
 
 function formatNumber(value: unknown): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'â€”'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   return new Intl.NumberFormat('en-US', {
     maximumFractionDigits: 2,
   }).format(value)
 }
 
+function formatDate(value: unknown): string {
+  if (typeof value !== 'string' || !value) return '—'
+
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) return value
+
+  return date.toLocaleString()
+}
+
 function StatusDot({ status }: { status: string }) {
   const normalized = status.toLowerCase()
-  const healthy = ['healthy', 'ready', 'running', 'available', 'approved'].includes(normalized)
+  const healthy = [
+    'healthy',
+    'ready',
+    'running',
+    'available',
+    'approved',
+    'completed',
+  ].includes(normalized)
 
   return (
     <span className={`status-dot ${healthy ? 'is-healthy' : 'is-warning'}`}>
@@ -210,7 +284,7 @@ function MetricCard({
 }
 
 function LoadingState() {
-  return <div className="empty-state">Loading live dataâ€¦</div>
+  return <div className="empty-state">Loading live data…</div>
 }
 
 function ErrorState({
@@ -257,9 +331,25 @@ function OverviewPage({
   const totalCases = baseline?.dataset_size
 
   const chartData = [
-    { name: 'Task success', value: typeof taskSuccess === 'number' ? taskSuccess * 100 : 0, available: typeof taskSuccess === 'number' },
-    { name: 'Category', value: typeof categoryAccuracy === 'number' ? categoryAccuracy * 100 : 0, available: typeof categoryAccuracy === 'number' },
-    { name: 'Priority', value: typeof priorityAccuracy === 'number' ? priorityAccuracy * 100 : 0, available: typeof priorityAccuracy === 'number' },
+    {
+      name: 'Task success',
+      value: typeof taskSuccess === 'number' ? taskSuccess * 100 : 0,
+      available: typeof taskSuccess === 'number',
+    },
+    {
+      name: 'Category',
+      value: typeof categoryAccuracy === 'number'
+        ? categoryAccuracy * 100
+        : 0,
+      available: typeof categoryAccuracy === 'number',
+    },
+    {
+      name: 'Priority',
+      value: typeof priorityAccuracy === 'number'
+        ? priorityAccuracy * 100
+        : 0,
+      available: typeof priorityAccuracy === 'number',
+    },
   ]
 
   const healthStatus = health.data?.status ?? (health.error ? 'unavailable' : 'loading')
@@ -282,28 +372,28 @@ function OverviewPage({
       <section className="metric-grid">
         <MetricCard
           label="Service health"
-          value={health.loading ? 'â€¦' : healthStatus}
+          value={health.loading ? '…' : healthStatus}
           detail={health.error ? 'API not reachable' : 'GET /health'}
           icon={Activity}
           tone="green"
         />
         <MetricCard
           label="Readiness"
-          value={readiness.loading ? 'â€¦' : readinessStatus}
+          value={readiness.loading ? '…' : readinessStatus}
           detail="Production readiness checks"
           icon={ShieldCheck}
           tone="purple"
         />
         <MetricCard
           label="Registered use cases"
-          value={useCases.loading ? 'â€¦' : useCases.data ? String(useCases.data.length) : 'â€”'}
+          value={useCases.loading ? '…' : useCases.data ? String(useCases.data.length) : '—'}
           detail="Current in-memory registry"
           icon={Workflow}
           tone="blue"
         />
         <MetricCard
           label="Evaluation reports"
-          value={summary.loading ? 'â€¦' : String(availableReports.length)}
+          value={summary.loading ? '…' : String(availableReports.length)}
           detail={summary.data?.ready ? 'All configured reports available' : 'Based on report files found'}
           icon={BarChart3}
           tone="amber"
@@ -315,7 +405,7 @@ function OverviewPage({
           <div className="panel-heading">
             <div>
               <h2>Evaluation performance</h2>
-              <p>Baseline report Â· values from the backend</p>
+              <p>Baseline report · values from the backend</p>
             </div>
             <span className="subtle-tag">
               <Database size={14} /> {baseline?.dataset ?? 'Dataset unavailable'}
@@ -428,7 +518,7 @@ function OverviewPage({
                   <div className="use-case-symbol"><Workflow size={17} /></div>
                   <div className="use-case-copy">
                     <strong>{item.name}</strong>
-                    <span>{item.use_case_id} Â· {item.evaluation_dataset}</span>
+                    <span>{item.use_case_id} · {item.evaluation_dataset}</span>
                   </div>
                   <span className={`risk-badge risk-${item.risk_level}`}>{item.risk_level} risk</span>
                 </div>
@@ -485,7 +575,6 @@ function OverviewPage({
     </>
   )
 }
-
 
 function UseCasesPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
   const [form, setForm] = useState({
@@ -772,7 +861,7 @@ function UseCasesPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
 
           <div className="registration-actions">
             <button className="primary-button" type="submit" disabled={submitting}>
-              {submitting ? 'Registeringâ€¦' : 'Register use case'}
+              {submitting ? 'Registering…' : 'Register use case'}
             </button>
           </div>
         </form>
@@ -822,7 +911,7 @@ function UseCasesPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                     <td>
                       {item.criteria
                         ? `${formatNumber(item.criteria.max_latency_ms)} ms`
-                        : 'â€”'}
+                        : '—'}
                     </td>
                     <td>{item.requires_human_approval ? 'Required' : 'Not required'}</td>
                   </tr>
@@ -841,7 +930,6 @@ function UseCasesPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
     </>
   )
 }
-
 
 function EvaluationsPage({ summary }: { summary: ApiState<EvaluationSummary> }) {
   const reports = summary.data?.reports ?? {}
@@ -957,55 +1045,56 @@ function EvaluationsPage({ summary }: { summary: ApiState<EvaluationSummary> }) 
           {reportLoading ? <LoadingState /> : reportError ? (
             <ErrorState message={reportError} onRetry={() => void openReport(selectedReport)} />
           ) : reportDetails ? (
-<div className="report-readable">
-  {typeof reportDetails.metrics === 'object' && reportDetails.metrics !== null && (
-    <>
-      <div className="metric-grid">
-        {Object.entries(reportDetails.metrics as Record<string, unknown>)
-          .filter(([key, value]) =>
-            ['task_success_rate', 'category_accuracy', 'priority_accuracy'].includes(key)
-            && typeof value === 'number'
-          )
-          .map(([key, value]) => (
-            <MetricCard
-              key={key}
-              label={key.replaceAll('_', ' ')}
-              value={`${((value as number) * 100).toFixed(1)}%`}
-              detail="Evaluation metric"
-              icon={BarChart3}
-              tone="purple"
-            />
-          ))}
-      </div>
+            <div className="report-readable">
+              {typeof reportDetails.metrics === 'object' && reportDetails.metrics !== null && (
+                <>
+                  <div className="metric-grid">
+                    {Object.entries(reportDetails.metrics as Record<string, unknown>)
+                      .filter(([key, value]) =>
+                        ['task_success_rate', 'category_accuracy', 'priority_accuracy'].includes(key)
+                        && typeof value === 'number'
+                      )
+                      .map(([key, value]) => (
+                        <MetricCard
+                          key={key}
+                          label={key.replaceAll('_', ' ')}
+                          value={`${((value as number) * 100).toFixed(1)}%`}
+                          detail="Evaluation metric"
+                          icon={BarChart3}
+                          tone="purple"
+                        />
+                      ))}
+                  </div>
 
-      <section className="report-detail-section">
-        <h3>Failed cases</h3>
-        {Array.isArray((reportDetails.metrics as Record<string, unknown>).failed_case_ids)
-          && ((reportDetails.metrics as Record<string, unknown>).failed_case_ids as string[]).length > 0 ? (
-            <div className="report-failed-cases">
-              {((reportDetails.metrics as Record<string, unknown>).failed_case_ids as string[]).map((caseId) => (
-                <span key={caseId}>{caseId}</span>
-              ))}
+                  <section className="report-detail-section">
+                    <h3>Failed cases</h3>
+                    {Array.isArray((reportDetails.metrics as Record<string, unknown>).failed_case_ids)
+                      && ((reportDetails.metrics as Record<string, unknown>).failed_case_ids as string[]).length > 0 ? (
+                      <div className="report-failed-cases">
+                        {((reportDetails.metrics as Record<string, unknown>).failed_case_ids as string[]).map((caseId) => (
+                          <span key={caseId}>{caseId}</span>
+                        ))}
+                      </div>
+                    ) : <p>No failed cases recorded.</p>}
+                  </section>
+                </>
+              )}
+
+              {Array.isArray(reportDetails.limitations) && (
+                <section className="report-detail-section">
+                  <h3>Report limitations</h3>
+                  <ul className="limitations-list">
+                    {(reportDetails.limitations as string[]).map((item) => <li key={item}>{item}</li>)}
+                  </ul>
+                </section>
+              )}
+
+              <details>
+                <summary>View raw report JSON</summary>
+                <pre className="report-json">{JSON.stringify(reportDetails, null, 2)}</pre>
+              </details>
             </div>
-          ) : <p>No failed cases recorded.</p>}
-      </section>
-    </>
-  )}
-
-  {Array.isArray(reportDetails.limitations) && (
-    <section className="report-detail-section">
-      <h3>Report limitations</h3>
-      <ul className="limitations-list">
-        {(reportDetails.limitations as string[]).map((item) => <li key={item}>{item}</li>)}
-      </ul>
-    </section>
-  )}
-
-  <details>
-    <summary>View raw report JSON</summary>
-    <pre className="report-json">{JSON.stringify(reportDetails, null, 2)}</pre>
-  </details>
-</div>          ) : null}
+          ) : null}
         </section>
       )}
 
@@ -1023,38 +1112,17 @@ function EvaluationsPage({ summary }: { summary: ApiState<EvaluationSummary> }) 
   )
 }
 
-
 function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
-  type Prediction = {
-    case_id: string
-    predicted_category: string
-    predicted_priority: string
-    latency_ms: number
-    cost_usd: number
-    safety_score?: number
-  }
-
-  type ReleaseResult = {
-    candidate_id: string
-    decision: 'approved' | 'rejected'
-    reasons: string[]
-    checks: Record<string, boolean>
-    evaluated_metrics: Record<string, number | null>
-  }
-
-  type PolicyResult = {
-    candidate_id: string
-    decision: 'permitted' | 'blocked'
-    reasons: string[]
-    checks: Record<string, boolean>
-  }
-
   const [selectedId, setSelectedId] = useState('')
-  const [candidateId, setCandidateId] = useState('candidate-v1')
-  const [predictionsJson, setPredictionsJson] = useState('')
+  const [selectedExperimentId, setSelectedExperimentId] = useState('')
+  const [experiments, setExperiments] = useState<Experiment[]>([])
+  const [experimentsLoading, setExperimentsLoading] = useState(false)
+  const [experimentsError, setExperimentsError] = useState<string | null>(null)
+
   const [humanApproval, setHumanApproval] = useState(false)
   const [releaseResult, setReleaseResult] = useState<ReleaseResult | null>(null)
   const [policyResult, setPolicyResult] = useState<PolicyResult | null>(null)
+
   const [error, setError] = useState<string | null>(null)
   const [releaseLoading, setReleaseLoading] = useState(false)
   const [policyLoading, setPolicyLoading] = useState(false)
@@ -1062,11 +1130,80 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
   const useCaseId =
     selectedId || useCases.data?.[0]?.use_case_id || ''
 
-  async function postApi<T>(url: string, payload: unknown): Promise<T> {
+  const completedExperiments = experiments.filter(
+    (experiment) => experiment.status === 'completed',
+  )
+
+  const selectedExperiment = completedExperiments.find(
+    (experiment) => experiment.experiment_id === selectedExperimentId,
+  )
+
+  const busy = releaseLoading || policyLoading
+
+  useEffect(() => {
+    if (!useCaseId) {
+      return
+    }
+
+    let cancelled = false
+
+    async function loadExperiments() {
+      setExperimentsLoading(true)
+      setExperimentsError(null)
+      setExperiments([])
+      setSelectedExperimentId('')
+      setReleaseResult(null)
+      setPolicyResult(null)
+      setError(null)
+
+      try {
+        const result = await fetchApi<ExperimentListResponse>(
+          `/experiments?use_case_id=${encodeURIComponent(useCaseId)}`,
+        )
+
+        if (cancelled) return
+
+        setExperiments(result.items)
+
+        const firstCompleted = result.items.find(
+          (experiment) => experiment.status === 'completed',
+        )
+
+        setSelectedExperimentId(firstCompleted?.experiment_id ?? '')
+      } catch (err) {
+        if (!cancelled) {
+          setExperimentsError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load experiments.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setExperimentsLoading(false)
+        }
+      }
+    }
+
+    void loadExperiments()
+
+    return () => {
+      cancelled = true
+    }
+  }, [useCaseId])
+
+  async function postApi<T>(
+    url: string,
+    payload?: unknown,
+  ): Promise<T> {
     const response = await fetch(`/api${url}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      ...(payload !== undefined
+        ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+        : {}),
     })
 
     const body: unknown = await response.json().catch(() => null)
@@ -1089,37 +1226,19 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
     return body as T
   }
 
+  function clearDecisions() {
+    setReleaseResult(null)
+    setPolicyResult(null)
+    setError(null)
+  }
+
   async function handleReleaseDecision() {
     setError(null)
     setReleaseResult(null)
     setPolicyResult(null)
 
-    if (!useCaseId) {
-      setError('Select a registered use case first.')
-      return
-    }
-
-    if (!candidateId.trim()) {
-      setError('Enter a candidate ID.')
-      return
-    }
-
-    let predictions: Prediction[]
-
-    try {
-      const parsed: unknown = JSON.parse(predictionsJson)
-
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error('Predictions must be a non-empty JSON array.')
-      }
-
-      predictions = parsed as Prediction[]
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Invalid predictions JSON: ${err.message}`
-          : 'Invalid predictions JSON.',
-      )
+    if (!useCaseId || !selectedExperiment) {
+      setError('Select a use case and completed experiment first.')
       return
     }
 
@@ -1127,11 +1246,7 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
 
     try {
       const result = await postApi<ReleaseResult>(
-        `/evaluations/${encodeURIComponent(useCaseId)}/release-decision`,
-        {
-          candidate_id: candidateId.trim(),
-          predictions,
-        },
+        `/evaluations/${encodeURIComponent(useCaseId)}/experiments/${encodeURIComponent(selectedExperiment.experiment_id)}/release-decision`,
       )
 
       setReleaseResult(result)
@@ -1139,7 +1254,7 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to evaluate the release candidate.',
+          : 'Unable to evaluate the experiment for release.',
       )
     } finally {
       setReleaseLoading(false)
@@ -1150,8 +1265,13 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
     setError(null)
     setPolicyResult(null)
 
-    if (!useCaseId || !candidateId.trim()) {
-      setError('Select a use case and enter a candidate ID.')
+    if (!useCaseId || !selectedExperiment) {
+      setError('Select a use case and completed experiment first.')
+      return
+    }
+
+    if (!releaseResult) {
+      setError('Evaluate the selected experiment for release before checking deployment policy.')
       return
     }
 
@@ -1161,7 +1281,8 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
       const result = await postApi<PolicyResult>(
         `/deployments/${encodeURIComponent(useCaseId)}/policy-check`,
         {
-          candidate_id: candidateId.trim(),
+          candidate_id: selectedExperiment.candidate_id,
+          experiment_id: selectedExperiment.experiment_id,
           human_approval_granted: humanApproval,
         },
       )
@@ -1185,8 +1306,8 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
           <div className="eyebrow">POLICY & CONTROL</div>
           <h1>Release governance</h1>
           <p>
-            Evaluate candidate quality, record release decisions, and check
-            deployment policy.
+            Evaluate persisted experiments, record release decisions, and
+            check deployment policy.
           </p>
         </div>
       </div>
@@ -1196,8 +1317,9 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
         <div>
           <strong>Governed workflow</strong>
           <p>
-            Evaluate a candidate first. Then check deployment policy using
-            the same candidate ID. Required human approval must be granted.
+            Select a completed experiment, evaluate it against the registered
+            acceptance criteria, and then check deployment policy using the
+            same experiment. Required human approval must be granted.
             This workflow does not deploy software.
           </p>
         </div>
@@ -1213,7 +1335,7 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
       ) : !useCases.data?.length ? (
         <section className="panel full-panel">
           <div className="empty-state">
-            Register a use case before evaluating release candidates.
+            Register a use case before evaluating experiments.
           </div>
         </section>
       ) : (
@@ -1253,7 +1375,7 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                       <strong>
                         {item.criteria
                           ? `${formatNumber(item.criteria.max_latency_ms)} ms`
-                          : 'â€”'}
+                          : '—'}
                       </strong>
                     </div>
                     <div>
@@ -1261,7 +1383,7 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                       <strong>
                         {item.criteria
                           ? `$${formatNumber(item.criteria.max_cost_per_task)}`
-                          : 'â€”'}
+                          : '—'}
                       </strong>
                     </div>
                     <div>
@@ -1294,8 +1416,8 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
               <div>
                 <h2>Release decision</h2>
                 <p>
-                  Submit candidate predictions for backend evaluation against
-                  the registered acceptance criteria.
+                  Select a persisted completed experiment and evaluate its
+                  recorded metrics against the registered acceptance criteria.
                 </p>
               </div>
             </div>
@@ -1305,11 +1427,11 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                 Use case
                 <select
                   value={useCaseId}
+                  disabled={busy}
                   onChange={(event) => {
                     setSelectedId(event.target.value)
-                    setReleaseResult(null)
-                    setPolicyResult(null)
-                    setError(null)
+                    clearDecisions()
+                    setHumanApproval(false)
                   }}
                 >
                   {useCases.data.map((item) => (
@@ -1320,46 +1442,83 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                 </select>
               </label>
 
-              <label className="registration-field">
-                Candidate ID
-                <input
-                  required
-                  maxLength={100}
-                  value={candidateId}
-                  onChange={(event) => setCandidateId(event.target.value)}
-                  placeholder="candidate-v1"
+              {experimentsLoading ? (
+                <LoadingState />
+              ) : experimentsError ? (
+                <ErrorState
+                  message={experimentsError}
+                  onRetry={() => setSelectedId((current) => current || useCaseId)}
                 />
-                <span className="field-hint">
-                  Use the same candidate ID for the release decision and
-                  policy check.
-                </span>
-              </label>
+              ) : (
+                <>
+                  <label className="registration-field">
+                    Completed experiment
+                    <select
+                      value={selectedExperimentId}
+                      disabled={busy || completedExperiments.length === 0}
+                      onChange={(event) => {
+                        setSelectedExperimentId(event.target.value)
+                        clearDecisions()
+                        setHumanApproval(false)
+                      }}
+                    >
+                      <option value="">Select a completed experiment</option>
+                      {completedExperiments.map((experiment) => (
+                        <option
+                          key={experiment.experiment_id}
+                          value={experiment.experiment_id}
+                        >
+                          {experiment.candidate_id} · {experiment.model_name} · {experiment.experiment_id.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="field-hint">
+                      Only completed experiments are eligible for release evaluation.
+                    </span>
+                  </label>
 
-              <label className="registration-field">
-                Candidate predictions (JSON array)
-               <textarea
-  rows={7}
-  value={predictionsJson}
-  onChange={(event) => setPredictionsJson(event.target.value)}
-  placeholder={'Paste the candidate predictions JSON array here'}
-  disabled={releaseLoading || policyLoading}
-/>
-                <span className="field-hint">
-                  Supply one prediction for every case in the configured
-                  dataset, with each actual case ID exactly once. Use
-                  predictions produced by your candidate; the example
-                  illustrates the schema, not actual dataset values.
-                </span>
-              </label>
+                  {selectedExperiment && (
+                    <div className="governance-candidate-summary">
+                      <span>Selected experiment</span>
+                      <strong>{selectedExperiment.candidate_id}</strong>
+                      <span>Experiment ID: {selectedExperiment.experiment_id}</span>
+                      <span>Provider: {selectedExperiment.provider_name}</span>
+                      <span>Model: {selectedExperiment.model_name}</span>
+                      <span>Status: {selectedExperiment.status}</span>
+                      <span>Created: {formatDate(selectedExperiment.created_at)}</span>
+                    </div>
+                  )}
+
+                  {!experimentsLoading && experiments.length === 0 && (
+                    <div className="empty-state">
+                      No experiments found for this use case. Create an
+                      experiment before starting release governance.
+                    </div>
+                  )}
+
+                  {experiments.length > 0 && completedExperiments.length === 0 && (
+                    <div className="empty-state">
+                      No completed experiments are available. Pending,
+                      running, and failed experiments cannot be evaluated
+                      for release.
+                    </div>
+                  )}
+                </>
+              )}
 
               <div className="registration-actions">
                 <button
                   className="primary-button"
                   type="button"
-                  disabled={releaseLoading || policyLoading}
+                  disabled={
+                    busy ||
+                    !selectedExperiment ||
+                    experimentsLoading ||
+                    Boolean(experimentsError)
+                  }
                   onClick={() => void handleReleaseDecision()}
                 >
-                  {releaseLoading ? 'Evaluatingâ€¦' : 'Evaluate release candidate'}
+                  {releaseLoading ? 'Evaluating…' : 'Evaluate selected experiment'}
                 </button>
               </div>
             </div>
@@ -1372,15 +1531,18 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                     <h3>{releaseResult.candidate_id}</h3>
                   </div>
                   <span
-                    className={`risk-badge ${
-                      releaseResult.decision === 'approved'
-                        ? 'risk-low'
-                        : 'risk-high'
-                    }`}
+                    className={`risk-badge ${releaseResult.decision === 'approved'
+                      ? 'risk-low'
+                      : 'risk-high'
+                      }`}
                   >
                     {releaseResult.decision.toUpperCase()}
                   </span>
                 </div>
+
+                <p className="field-hint">
+                  Experiment ID: {selectedExperiment?.experiment_id}
+                </p>
 
                 <h4>Acceptance checks</h4>
                 <div className="governance-checks">
@@ -1427,8 +1589,8 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
               <div>
                 <h2>Deployment policy check</h2>
                 <p>
-                  Check whether the candidate satisfies release-gate and
-                  human-approval requirements. This does not deploy software.
+                  Check whether the same experiment satisfies release-gate
+                  and human-approval requirements. This does not deploy software.
                 </p>
               </div>
             </div>
@@ -1436,15 +1598,28 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
             <div className="governance-form">
               <div className="governance-candidate-summary">
                 <span>Selected candidate</span>
-                <strong>{candidateId.trim() || 'No candidate ID entered'}</strong>
-                <span>Use case: {useCaseId}</span>
+                <strong>
+                  {selectedExperiment?.candidate_id ?? 'No experiment selected'}
+                </strong>
+                <span>
+                  Experiment ID: {selectedExperiment?.experiment_id ?? '—'}
+                </span>
+                <span>Use case: {useCaseId || '—'}</span>
+                <span>
+                  Release decision: {releaseResult?.decision ?? 'Not evaluated'}
+                </span>
               </div>
 
               <label className="approval-option">
                 <input
                   type="checkbox"
                   checked={humanApproval}
-                  onChange={(event) => setHumanApproval(event.target.checked)}
+                  onChange={(event) => {
+                    setHumanApproval(event.target.checked)
+                    setPolicyResult(null)
+                    setError(null)
+                  }}
+                  disabled={busy || !selectedExperiment}
                 />
                 <span>
                   <strong>Human approval granted</strong>
@@ -1459,12 +1634,24 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                 <button
                   className="primary-button"
                   type="button"
-                  disabled={policyLoading || releaseLoading}
+                  disabled={
+                    busy ||
+                    !selectedExperiment ||
+                    !releaseResult ||
+                    experimentsLoading
+                  }
                   onClick={() => void handlePolicyCheck()}
                 >
-                  {policyLoading ? 'Checking policyâ€¦' : 'Check deployment policy'}
+                  {policyLoading ? 'Checking policy…' : 'Check deployment policy'}
                 </button>
               </div>
+
+              {!releaseResult && (
+                <p className="field-hint">
+                  Evaluate the selected experiment for release before running
+                  the deployment policy check.
+                </p>
+              )}
             </div>
 
             {policyResult && (
@@ -1475,15 +1662,18 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
                     <h3>{policyResult.candidate_id}</h3>
                   </div>
                   <span
-                    className={`risk-badge ${
-                      policyResult.decision === 'permitted'
-                        ? 'risk-low'
-                        : 'risk-high'
-                    }`}
+                    className={`risk-badge ${policyResult.decision === 'permitted'
+                      ? 'risk-low'
+                      : 'risk-high'
+                      }`}
                   >
                     {policyResult.decision.toUpperCase()}
                   </span>
                 </div>
+
+                <p className="field-hint">
+                  Experiment ID: {selectedExperiment?.experiment_id}
+                </p>
 
                 <h4>Policy checks</h4>
                 <div className="governance-checks">
@@ -1515,47 +1705,44 @@ function GovernancePage({ useCases }: { useCases: ApiState<UseCase[]> }) {
 
       {error && (
         <div className="form-feedback form-feedback-error" role="alert">
-          {error}
+          <AlertCircle size={18} />
+          <span>{error}</span>
         </div>
       )}
     </>
   )
 }
 
-
-
-
 function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
   const [selectedId, setSelectedId] = useState('')
-  const [history, setHistory] = useState<unknown[] | null>(null)
+  const [history, setHistory] = useState<AuditRecord[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+
   const effectiveSelectedId =
-  selectedId || useCases.data?.[0]?.use_case_id || ''
+    selectedId || useCases.data?.[0]?.use_case_id || ''
+
   useEffect(() => {
     if (!effectiveSelectedId) {
       return
     }
+
     let cancelled = false
+
     const loadHistory = async () => {
       setLoading(true)
       setError(null)
+
       try {
-        const data = await fetchApi<
-          unknown[] | { value?: unknown[]; Count?: number }
-        >(
+        const records = await fetchApi<AuditRecord[]>(
           `/evaluations/${encodeURIComponent(effectiveSelectedId)}/history`,
         )
-        const records = Array.isArray(data)
-          ? data
-          : Array.isArray(data.value)
-            ? data.value
-            : []
+
         if (!cancelled) {
           setHistory(records)
         }
-      } catch (err: unknown) {
+      } catch (err) {
         if (!cancelled) {
           setHistory([])
           setError(
@@ -1568,12 +1755,13 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
         }
       }
     }
+
     void loadHistory()
+
     return () => {
       cancelled = true
     }
   }, [effectiveSelectedId, refreshKey])
-
 
   return (
     <>
@@ -1581,7 +1769,10 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
         <div>
           <div className="eyebrow">AUDIT &amp; TRACEABILITY</div>
           <h1>Release history</h1>
-          <p>Inspect recorded release decisions for a registered use case.</p>
+          <p>
+            Inspect recorded release decisions and their experiment provenance
+            for a registered use case.
+          </p>
         </div>
 
         <div className="select-wrap">
@@ -1608,7 +1799,7 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
         <div className="panel-heading">
           <div>
             <h2>Recorded release decisions</h2>
-            <p>Data from the use-case release history endpoint</p>
+            <p>Data from GET /evaluations/{'{use_case_id}'}/history</p>
           </div>
 
           <button
@@ -1617,11 +1808,11 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
             onClick={() => setRefreshKey((key) => key + 1)}
             disabled={loading || !effectiveSelectedId}
           >
-            Refresh history
+            <RefreshCw size={16} /> Refresh history
           </button>
         </div>
 
-        {useCases.loading || loading ? (
+        {useCases.loading || (Boolean(effectiveSelectedId) && loading) ? (
           <LoadingState />
         ) : useCases.error ? (
           <ErrorState
@@ -1648,7 +1839,9 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
             <table>
               <thead>
                 <tr>
+                  <th>Timestamp</th>
                   <th>Candidate</th>
+                  <th>Experiment ID</th>
                   <th>Decision</th>
                   <th>Reasons</th>
                   <th>Checks</th>
@@ -1656,56 +1849,57 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
               </thead>
 
               <tbody>
-                {history.map((item, index) => {
-                  const record = item as Record<string, unknown>
-                  const checks = record.checks as
-                    | Record<string, boolean>
-                    | undefined
+                {history.map((record, index) => (
+                  <tr
+                    key={`${record.experiment_id ?? 'legacy'}-${record.candidate_id}-${record.timestamp}-${index}`}
+                  >
+                    <td>{formatDate(record.timestamp)}</td>
 
-                  return (
-                    <tr
-                      key={`${String(record.candidate_id ?? 'candidate')}-${index}`}
-                    >
-                      <td>
-                        <strong>
-                          {String(record.candidate_id ?? 'â€”')}
-                        </strong>
-                      </td>
+                    <td>
+                      <strong>{record.candidate_id || '—'}</strong>
+                    </td>
 
-                      <td>
-                        <span
-                          className={`decision-badge ${
-                            record.decision === 'approved'
-                              ? 'decision-approved'
-                              : 'decision-rejected'
-                          }`}
-                        >
-                          {String(record.decision ?? 'unknown')}
+                    <td>
+                      {record.experiment_id ? (
+                        <code title={record.experiment_id}>
+                          {record.experiment_id}
+                        </code>
+                      ) : (
+                        <span className="table-secondary">
+                          Legacy record
                         </span>
-                      </td>
+                      )}
+                    </td>
 
-                      <td>
-                        {Array.isArray(record.reasons)
-                          ? record.reasons.map(String).join('; ') ||
-                            'No reasons recorded'
-                          : 'â€”'}
-                      </td>
+                    <td>
+                      <span
+                        className={`decision-badge ${record.decision === 'approved'
+                          ? 'decision-approved'
+                          : 'decision-rejected'
+                          }`}
+                      >
+                        {record.decision}
+                      </span>
+                    </td>
 
-                      <td>
-                        {checks
-                          ? Object.entries(checks)
-                              .map(
-                                ([key, value]) =>
-                                  `${key.replaceAll('_', ' ')}: ${
-                                    value ? 'pass' : 'fail'
-                                  }`,
-                              )
-                              .join(' Â· ')
-                          : 'â€”'}
-                      </td>
-                    </tr>
-                  )
-                })}
+                    <td>
+                      {record.reasons?.length
+                        ? record.reasons.join('; ')
+                        : 'No reasons recorded'}
+                    </td>
+
+                    <td>
+                      {record.checks
+                        ? Object.entries(record.checks)
+                          .map(
+                            ([key, value]) =>
+                              `${key.replaceAll('_', ' ')}: ${value ? 'pass' : 'fail'}`,
+                          )
+                          .join(' · ')
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -1714,15 +1908,27 @@ function HistoryPage({ useCases }: { useCases: ApiState<UseCase[]> }) {
             <ClipboardCheck size={28} />
             <strong>No release decisions yet</strong>
             <span>
-              Run a release evaluation to create the first record.
+              Evaluate a completed experiment in Release Governance to create
+              the first experiment-linked release record.
             </span>
           </div>
         )}
       </section>
+
+      <section className="notice-panel">
+        <CircleHelp size={19} />
+        <div>
+          <strong>Audit history compatibility</strong>
+          <p>
+            Older release records may not contain an experiment ID. They are
+            displayed as legacy records and cannot authorize deployment under
+            the experiment-provenance policy.
+          </p>
+        </div>
+      </section>
     </>
   )
 }
-
 
 function ObservabilityPage({
   health,
@@ -1747,14 +1953,18 @@ function ObservabilityPage({
           <h1>Observability</h1>
           <p>Service status, evaluation health, readiness, and request metrics.</p>
         </div>
-        <button className="secondary-button" onClick={refreshAll}><RefreshCw size={16} /> Refresh data</button>
+        <button className="secondary-button" onClick={refreshAll}>
+          <RefreshCw size={16} /> Refresh data
+        </button>
       </div>
+
       <section className="metric-grid">
-        <MetricCard label="API health" value={health.data?.status ?? (health.error ? 'Unavailable' : 'Loadingâ€¦')} detail="GET /health" icon={Activity} tone="green" />
-        <MetricCard label="Readiness" value={readiness.data?.status ?? (readiness.error ? 'Unavailable' : 'Loadingâ€¦')} detail="GET /ready" icon={ShieldCheck} tone="purple" />
-        <MetricCard label="Evaluation health" value={evaluationHealth.data?.status ?? (evaluationHealth.error ? 'Unavailable' : 'Loadingâ€¦')} detail="GET /evaluations/health" icon={BarChart3} tone="blue" />
-        <MetricCard label="Metric fields" value={metrics.data ? String(entries.length) : 'â€”'} detail="Values exposed by GET /metrics" icon={Gauge} tone="amber" />
+        <MetricCard label="API health" value={health.data?.status ?? (health.error ? 'Unavailable' : 'Loading…')} detail="GET /health" icon={Activity} tone="green" />
+        <MetricCard label="Readiness" value={readiness.data?.status ?? (readiness.error ? 'Unavailable' : 'Loading…')} detail="GET /ready" icon={ShieldCheck} tone="purple" />
+        <MetricCard label="Evaluation health" value={evaluationHealth.data?.status ?? (evaluationHealth.error ? 'Unavailable' : 'Loading…')} detail="GET /evaluations/health" icon={BarChart3} tone="blue" />
+        <MetricCard label="Metric fields" value={metrics.data ? String(entries.length) : '—'} detail="Values exposed by GET /metrics" icon={Gauge} tone="amber" />
       </section>
+
       <section className="panel full-panel">
         <div className="panel-heading">
           <div><h2>Metrics snapshot</h2><p>Live response from GET /metrics</p></div>
@@ -1775,15 +1985,18 @@ function ObservabilityPage({
           <div className="empty-state large-empty"><Gauge size={28} /><strong>No metrics available</strong><span>The monitoring endpoint returned no metric fields.</span></div>
         )}
       </section>
+
       <section className="panel full-panel">
-        <div className="panel-heading"><div><h2>Health check responses</h2><p>Inspect current status and returned details</p></div></div>
+        <div className="panel-heading">
+          <div><h2>Health check responses</h2><p>Inspect current status and returned details</p></div>
+        </div>
         <div className="health-response-grid">
           {[['API health', health], ['Readiness', readiness], ['Evaluation health', evaluationHealth]].map(([label, state]) => {
             const item = state as ApiState<HealthResponse>
             return (
               <article className="health-response-card" key={label as string}>
                 <div className="health-response-heading"><strong>{label as string}</strong><StatusDot status={item.data?.status ?? (item.error ? 'unavailable' : 'loading')} /></div>
-                {item.error ? <p>{item.error}</p> : <pre>{item.data ? JSON.stringify(item.data, null, 2) : 'Waiting for responseâ€¦'}</pre>}
+                {item.error ? <p>{item.error}</p> : <pre>{item.data ? JSON.stringify(item.data, null, 2) : 'Waiting for response…'}</pre>}
               </article>
             )
           })}
@@ -1803,20 +2016,20 @@ function App() {
   const evaluationHealth = useApi<HealthResponse>('/evaluations/health')
 
   const refreshAll = useCallback(() => {
-  void health.refresh()
-  void readiness.refresh()
-  void metrics.refresh()
-  void summary.refresh()
-  void useCases.refresh()
-  void evaluationHealth.refresh()
-}, [
-  health,
-  readiness,
-  metrics,
-  summary,
-  useCases,
-  evaluationHealth,
-])
+    void health.refresh()
+    void readiness.refresh()
+    void metrics.refresh()
+    void summary.refresh()
+    void useCases.refresh()
+    void evaluationHealth.refresh()
+  }, [
+    health,
+    readiness,
+    metrics,
+    summary,
+    useCases,
+    evaluationHealth,
+  ])
 
   return (
     <div className="app-shell">
@@ -1897,7 +2110,7 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span>Orbit AI Â· Enterprise AI Deployment &amp; Evaluation Platform</span>
+            <span>Orbit AI · Enterprise AI Deployment &amp; Evaluation Platform</span>
             <span><Cloud size={14} /> Local API integration</span>
           </footer>
         </div>
