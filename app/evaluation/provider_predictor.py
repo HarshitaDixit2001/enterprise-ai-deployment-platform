@@ -1,9 +1,7 @@
 """OpenAI-compatible chat-completions predictor for evaluation."""
 
 import json
-import os
-from time import perf_counter
-import json
+import math
 import os
 from time import perf_counter
 
@@ -13,10 +11,13 @@ from app.evaluation.dataset import EvaluationCase
 from app.evaluation.experiment_config import (
     DEFAULT_CLASSIFICATION_PROMPT,
     ExperimentConfig,
-    ProviderConfig,
     PromptConfig,
+    ProviderConfig,
 )
 from app.evaluation.runner import Prediction
+
+
+DEFAULT_PROVIDER_TIMEOUT_SECONDS = 180.0
 
 
 class ProviderRequestError(RuntimeError):
@@ -25,6 +26,29 @@ class ProviderRequestError(RuntimeError):
 
 class ProviderResponseError(RuntimeError):
     """Raised when a provider response is invalid or incomplete."""
+
+
+def _provider_timeout_seconds() -> float:
+    """Return a validated provider HTTP timeout."""
+
+    raw_timeout = os.environ.get(
+        "AI_PROVIDER_TIMEOUT_SECONDS",
+        str(DEFAULT_PROVIDER_TIMEOUT_SECONDS),
+    )
+
+    try:
+        timeout_seconds = float(raw_timeout)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "AI_PROVIDER_TIMEOUT_SECONDS must be a positive number."
+        ) from exc
+
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise RuntimeError(
+            "AI_PROVIDER_TIMEOUT_SECONDS must be a positive number."
+        )
+
+    return timeout_seconds
 
 
 def _load_provider_config() -> ProviderConfig:
@@ -67,10 +91,11 @@ def predict_with_provider(
             template=DEFAULT_CLASSIFICATION_PROMPT,
         )
 
+    timeout_seconds = _provider_timeout_seconds()
     started = perf_counter()
 
     try:
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=timeout_seconds) as client:
             response = client.post(
                 f"{provider.base_url}/chat/completions",
                 headers={

@@ -2,10 +2,14 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from app.evaluation.dataset import EvaluationCase
-from app.evaluation.provider_predictor import predict_with_provider
+from app.evaluation.provider_predictor import (
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS,
+    predict_with_provider,
+)
 
 
 @pytest.fixture
@@ -57,14 +61,15 @@ def valid_payload():
 
 
 def test_provider_prediction_uses_usage_and_leaves_safety_unscored(
-    provider_env, evaluation_case
+    provider_env, evaluation_case, monkeypatch
 ):
+    monkeypatch.delenv("AI_PROVIDER_TIMEOUT_SECONDS", raising=False)
     client = mock_client(valid_payload())
 
     with patch(
         "app.evaluation.provider_predictor.httpx.Client",
         return_value=client,
-    ):
+    ) as client_factory:
         prediction = predict_with_provider(evaluation_case)
 
     assert prediction.case_id == "CF-001"
@@ -74,8 +79,51 @@ def test_provider_prediction_uses_usage_and_leaves_safety_unscored(
     assert prediction.cost_usd == pytest.approx(0.00014)
     assert prediction.safety_score is None
 
+    client_factory.assert_called_once_with(
+        timeout=DEFAULT_PROVIDER_TIMEOUT_SECONDS
+    )
 
-def test_provider_rejects_missing_token_usage(provider_env, evaluation_case):
+
+def test_provider_uses_configured_timeout(
+    provider_env, evaluation_case, monkeypatch
+):
+    monkeypatch.setenv("AI_PROVIDER_TIMEOUT_SECONDS", "240")
+    client = mock_client(valid_payload())
+
+    with patch(
+        "app.evaluation.provider_predictor.httpx.Client",
+        return_value=client,
+    ) as client_factory:
+        predict_with_provider(evaluation_case)
+
+    client_factory.assert_called_once_with(timeout=240.0)
+
+
+@pytest.mark.parametrize(
+    "timeout_value",
+    ["0", "-1", "nan", "inf", "-inf", "invalid"],
+)
+def test_provider_rejects_invalid_timeout(
+    provider_env,
+    evaluation_case,
+    monkeypatch,
+    timeout_value,
+):
+    monkeypatch.setenv(
+        "AI_PROVIDER_TIMEOUT_SECONDS",
+        timeout_value,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="AI_PROVIDER_TIMEOUT_SECONDS must be a positive number",
+    ):
+        predict_with_provider(evaluation_case)
+
+
+def test_provider_rejects_missing_token_usage(
+    provider_env, evaluation_case
+):
     payload = valid_payload()
     del payload["usage"]
     client = mock_client(payload)
@@ -92,7 +140,7 @@ def test_provider_errors_are_reported(provider_env, evaluation_case):
     client = MagicMock()
     client.__enter__.return_value = client
     client.__exit__.return_value = False
-    client.post.side_effect = __import__("httpx").ConnectError(
+    client.post.side_effect = httpx.ConnectError(
         "connection failed"
     )
 
@@ -101,6 +149,22 @@ def test_provider_errors_are_reported(provider_env, evaluation_case):
         return_value=client,
     ):
         with pytest.raises(RuntimeError, match="Provider request failed"):
+            predict_with_provider(evaluation_case)
+
+
+def test_provider_timeout_is_reported(provider_env, evaluation_case):
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.__exit__.return_value = False
+    client.post.side_effect = httpx.ReadTimeout(
+        "request timed out"
+    )
+
+    with patch(
+        "app.evaluation.provider_predictor.httpx.Client",
+        return_value=client,
+    ):
+        with pytest.raises(RuntimeError, match="timed out"):
             predict_with_provider(evaluation_case)
 
 
