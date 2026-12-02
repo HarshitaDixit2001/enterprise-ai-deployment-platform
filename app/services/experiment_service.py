@@ -55,6 +55,8 @@ def _record_to_response(
         prompt_template=record.prompt_template,
         dataset_name=record.dataset_name,
         status=record.status,
+        total_cases=record.total_cases,
+        completed_cases=record.completed_cases,
         metrics=record.metrics,
         total_input_tokens=record.total_input_tokens,
         total_output_tokens=record.total_output_tokens,
@@ -127,6 +129,10 @@ async def create_experiment(
     try:
         cases = load_named_dataset(experiment_config.dataset_name)
 
+        record.total_cases = len(cases)
+        record.completed_cases = 0
+        await session.commit()
+
         predictions = []
 
         for case in cases:
@@ -136,6 +142,9 @@ async def create_experiment(
                 experiment_config,
             )
             predictions.append(prediction)
+
+            record.completed_cases += 1
+            await session.commit()
 
         report = evaluate_predictions(cases, predictions)
 

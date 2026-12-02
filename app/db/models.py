@@ -259,6 +259,19 @@ class EvaluationExperiment(Base):
         index=True,
     )
 
+    total_cases: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    completed_cases: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
     total_input_tokens: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,

@@ -18,7 +18,6 @@ class ExperimentCreateRequest(BaseModel):
     provider: ProviderConfig
     prompt: PromptConfig
 
-
 class ExperimentResponse(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -45,6 +44,9 @@ class ExperimentResponse(BaseModel):
         "completed",
         "failed",
     ]
+
+    total_cases: int = Field(ge=0)
+    completed_cases: int = Field(ge=0)
 
     metrics: EvaluationReport | None = None
 
