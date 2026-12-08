@@ -28,6 +28,11 @@ The platform demonstrates a core Applied AI Engineering workflow: **evaluate →
 - Automated tests and GitHub Actions continuous integration
 - Request IDs and structured logging
 - React and TypeScript frontend dashboard
+- Configurable provider HTTP timeouts with input validation
+- Persistent experiment execution progress tracking, including total and completed cases
+- Experiment-based release governance using completed evaluation experiments
+- Deployment decisions linked to experiment and candidate provenance
+- Release history and policy checks through the frontend dashboard
 
 ## Architecture
 
@@ -64,6 +69,21 @@ The evaluation pipeline runs candidate predictions against a supplied synthetic 
 - Average safety score when evidence is available
 
 Candidate comparison and error analysis help identify metric differences, regressions, and recurring classification errors.
+
+### Experiment execution progress
+
+Evaluation experiments persist execution progress in the database.
+
+Each experiment records:
+- Total evaluation cases loaded for execution
+- Number of successfully completed prediction cases
+
+Progress is updated after each completed prediction, allowing the
+stored experiment record to reflect execution progress.
+
+**Current limitation:** Experiment execution is synchronous within
+the API request. Background job processing, frontend progress polling,
+and automatic recovery of interrupted experiments are not yet implemented.
 
 ### Generate reports
 
@@ -106,6 +126,12 @@ Configure these variables in your local environment before calling the endpoint:
 | `AI_PROVIDER_MODEL` | Model identifier |
 | `AI_PROVIDER_INPUT_USD_PER_MILLION` | Configured input-token price per million tokens |
 | `AI_PROVIDER_OUTPUT_USD_PER_MILLION` | Configured output-token price per million tokens |
+| `AI_PROVIDER_TIMEOUT_SECONDS` | Provider HTTP request timeout in seconds (default: `180`) |
+
+The provider HTTP timeout is configurable through
+`AI_PROVIDER_TIMEOUT_SECONDS`. The default is 180 seconds, which
+supports slower local model inference. Non-positive, non-numeric,
+and non-finite timeout values are rejected.
 
 The adapter measures elapsed request latency and estimates cost using the token counts returned by the provider and the configured token prices. The estimate depends on correct pricing configuration and provider-reported usage.
 
@@ -137,6 +163,26 @@ The deployment policy separately checks release approval and any required human 
 
 Release decisions are recorded in a local JSONL audit file for subsequent inspection. The current implementation is intended for local demonstration; it does not provide managed audit storage or authenticated reviewer identity.
 
+### Experiment-based release decisions
+
+The release governance workflow uses completed evaluation experiments
+as evidence for release decisions.
+
+The workflow associates release decisions with the relevant use case,
+candidate, and evaluation experiment. Policy checks validate experiment
+provenance and candidate compatibility before a release decision is
+accepted.
+
+The frontend provides:
+- Experiment selection for release decisions
+- Completed-experiment filtering
+- Release approval and deployment policy checks
+- Human-approval requirements
+- Deployment decision history
+
+This separates evaluation evidence from deployment authorization:
+a completed experiment does not automatically authorize deployment.
+
 ## Observability and API
 
 The application exposes operational endpoints for health, readiness, request metrics, and evaluation monitoring.
@@ -162,7 +208,18 @@ Request IDs support log correlation, and structured logs provide request-level v
 
 ## Frontend Dashboard
 
-The project includes a React and TypeScript dashboard built with Vite. It provides a visual interface for exploring use cases, evaluations, release governance, audit history, and observability.
+The project includes a React and TypeScript dashboard built with Vite.
+
+It provides a visual interface for:
+- Exploring registered applications and use cases
+- Reviewing evaluation results and experiment comparisons
+- Selecting completed experiments for release decisions
+- Reviewing release-gate outcomes and deployment policy checks
+- Inspecting deployment decision history
+- Monitoring application execution and observability metrics
+
+The dashboard connects to the FastAPI backend and uses the platform's
+persisted experiment and deployment records.
 
 ### Dashboard Screenshots
 
@@ -227,7 +284,7 @@ Clone the repository and navigate to its root directory. Create and activate a v
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-
+```
 ### Run tests
 
 From the repository root:
@@ -236,9 +293,14 @@ From the repository root:
 python -m pytest -q
 ```
 
-The latest verified test suite completed with 256 passed tests. The suite currently reports non-blocking Starlette deprecation warnings. Results may change as the project evolves.
+The latest verified backend test suite completed with 273 passed tests
+and 8 non-blocking framework deprecation warnings.
 
-The provider API tests use mocked predictions, so they do not require paid model calls.
+Frontend ESLint, TypeScript compilation, and the Vite production
+build also completed successfully.
+
+These results reflect the latest local verification and may change
+as the project evolves. The provider API tests use mocked predictions, so they do not require paid model calls.
 
 ## Technology Stack
 
@@ -281,9 +343,12 @@ Do not expose this prototype to untrusted users or treat it as production-ready 
 1. Evaluate against representative, approved real-world datasets.
 2. Move release-gate audit history from local JSONL storage to managed persistent storage.
 3. Add a validated safety-evaluation pipeline.
-4. Extend provider support with robust retry policies, timeouts, and provider-specific usage handling.
-5. Implement authentication, authorization, secret management, and data-retention controls.
+4. Implement background experiment execution, progress polling,
+   and safe recovery of interrupted experiments.
+5. Implement authentication, authorization, secret management,
+   and data-retention controls.
 6. Validate reliability and security in a controlled deployment environment.
+7. Add containerized deployment and a cloud deployment demonstration.
 
 ## Project Goal
 
