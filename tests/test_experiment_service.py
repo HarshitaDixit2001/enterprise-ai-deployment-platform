@@ -125,7 +125,8 @@ def test_create_experiment_persists_successful_results(
 
     assert response.completed_at is not None
     assert response.error_code is None
-
+    assert response.total_cases == response.metrics.total_cases
+    assert response.completed_cases == response.metrics.total_cases
 
 def test_experiment_does_not_persist_or_return_api_key(
     client,

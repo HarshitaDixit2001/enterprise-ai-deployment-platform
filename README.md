@@ -34,6 +34,50 @@ The platform demonstrates a core Applied AI Engineering workflow: **evaluate →
 - Deployment decisions linked to experiment and candidate provenance
 - Release history and policy checks through the frontend dashboard
 
+## AI Evaluation and Release Governance
+
+The platform provides a centralized workflow for evaluating AI applications and assessing candidate readiness for release. It connects application registration, model evaluation, candidate comparison, policy enforcement, and auditable release decisions.
+
+### 1. Application Registration and Integration
+
+- Define standardized application and use-case contracts for onboarding independent AI applications.
+- Provide a reusable adapter registry and extension points for application-specific integrations.
+- Maintain application and use-case metadata to support centralized evaluation and operational monitoring.
+
+### 2. Model and Prompt Evaluation
+
+- Evaluate baseline and candidate configurations against representative evaluation datasets.
+- Track experiment provenance, including use case, candidate, provider, model, prompt, and dataset configuration.
+- Measure task success, classification accuracy, latency, token usage, and estimated inference cost.
+- Persist experiment results and execution progress for subsequent analysis.
+
+### 3. Candidate Comparison and Failure Analysis
+
+- Compare baseline and candidate results using a shared evaluation dataset.
+- Analyze metric differences to identify quality regressions and performance trade-offs.
+- Inspect failed case IDs and per-category results to identify recurring weaknesses.
+
+### 4. Configurable Release Governance
+
+- Apply use-case-specific quality, latency, cost, and safety-evidence requirements.
+- Validate experiment provenance, completion status, and candidate consistency before accepting a release decision.
+- Enforce configured human-approval requirements through an explicit approval input to the deployment policy check.
+- Fail closed when required evaluation evidence is unavailable.
+
+### 5. Auditability and Observability
+
+- Maintain persistent experiment and deployment decision history.
+- Record release-decision audit events in local JSONL storage.
+- Expose health, readiness, evaluation-monitoring, and request-metrics endpoints.
+- Use request IDs and structured logs to support request-level troubleshooting.
+- Provide a React and TypeScript dashboard for inspecting applications, experiments, comparisons, and release decisions.
+
+### End-to-End Release Workflow
+
+`Register Application → Evaluate Candidate → Compare Results → Apply Release Gates → Check Human Approval → Record Release Decision`
+
+**Deployment scope:** The platform implements evaluation and release-governance workflows. It assesses deployment readiness but does not automatically deploy models or applications to production.
+
 ## Architecture
 
 ```mermaid
@@ -145,7 +189,7 @@ Provider calls may incur charges. Do not commit API keys to Git or place them in
 - **Failed case IDs:** Identify examples requiring investigation.
 - **Candidate comparison:** Examine metric changes and trade-offs across candidates evaluated on the same dataset.
 - **Latency and cost:** Assess performance and estimated operating cost against configured thresholds.
-- **Release decision:** A candidate is approved only when all required release gates pass.
+- **Release decision:** A candidate can proceed through the release decision workflow only when all required evaluation and policy checks pass. If human approval is required, that approval must also be supplied before the decision is accepted.
 - **Human approval:** If deployment policy requires human approval, evaluation approval alone is insufficient.
 
 Evaluation results provide evidence for release decisions, not guarantees of production performance.
